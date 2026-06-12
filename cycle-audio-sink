@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+notifier=()
+if command -v notify-send >/dev/null 2>&1; then
+  notifier=(notify-send)
+elif command -v dunstify >/dev/null 2>&1; then
+  notifier=(dunstify)
+fi
+mapfile -t sinks < <(pactl list short sinks)
+if ((${#sinks[@]} == 0)); then
+  if ((${#notifier[@]})); then
+    "${notifier[@]}" "Audio output" "No sinks found"
+  fi
+  exit 1
+fi
+
+current=$(pactl get-default-sink)
+current_index=-1
+for i in "${!sinks[@]}"; do
+  name=$(awk '{print $2}' <<<"${sinks[$i]}")
+  if [[ "$name" == "$current" ]]; then
+    current_index=$i
+    break
+  fi
+done
+
+next_index=$(((current_index + 1) % ${#sinks[@]}))
+next_name=$(awk '{print $2}' <<<"${sinks[$next_index]}")
+
+pactl set-default-sink "$next_name"
+
+while read -r input_id _; do
+  pactl move-sink-input "$input_id" "$next_name"
+done < <(pactl list short sink-inputs)
+
+label=$(pactl list sinks | awk -v sink="$next_name" '$1=="Name:" && $2==sink {found=1} found && $1=="Description:" {$1=""; sub(/^ /, ""); print; exit}')
+if ((${#notifier[@]})); then
+  "${notifier[@]}" "Audio output" "${label:-$next_name}"
+fi
